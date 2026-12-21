@@ -1,0 +1,30 @@
+LABORATOIRE D’ANALYSES MEDICALES
+COMPTE RENDU D’ANALYSES BIOLOGIQUES
+
+Document fictif destiné uniquement aux tests de MediAssist
+
+EXEMPLE FICTIF — NE PAS UTILISER POUR UN SOIN
+
+INFORMATIONS DU PATIENT
+
+Nom: PATIENT TEST.
+Date de naissance : 01/01/1980 (fictive)
+Date du prélévement : 15/12/2026
+
+Type de prélévement: Sang veineux — exemple
+
+RESULTATS BIOLOGIQUES
+
+Analyse Résultat Valeurs de référence
+Glycémie à jeun 1,48 g/L 0,70 - 1,10 g/L
+HbA1c 7,2% 4,0-5,6%
+
+NOTE POUR LE TEST OCR
+
+Les valeurs ci-dessus sont inventées et servent uniquement
+
+à vérifier l'importation et l’extraction de texte dans MediAssist.
+
+Document de démonstration — aucune valeur médicale réelle
+
+Résultats non destinés à l'interprétation ou à la prise en charge d’un patient.

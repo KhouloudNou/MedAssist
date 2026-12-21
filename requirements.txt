@@ -1,0 +1,9 @@
+# Interface utilisateur
+streamlit==1.68.0
+
+# Backend API
+fastapi==0.165.0
+uvicorn==0.55.0
+
+# Communication HTTP avec Ollama
+requests==2.34.2

@@ -1,0 +1,18 @@
+Le médecin doit vérifier ce résumé avec le document original.
+
+1. Résumé des analyses :
+   - Glycémie à jeun : 1,48 g/L (dehors de l'intervalle de référence 0,70 - 1,10 g/L)
+   - HbA1c : 7,2% (dehors de l'intervalle de référence 4,0-5,6%)
+
+2. Valeurs de référence :
+   - Glycémie à jeun : 0,70 - 1,10 g/L
+   - HbA1c : 4,0-5,6%
+
+3. Observations sur les résultats :
+   - Glycémie à jeun : inférieure à l'intervalle de référence
+   - HbA1c : supérieur à l'intervalle de référence
+
+4. Informations illisibles :
+   - Pas d'informations illisibles
+
+Le médecin doit vérifier ce résumé avec le document original.

@@ -1,0 +1,19 @@
+# Environnements virtuels
+.venv/
+venv/
+
+# Configuration sensible
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Streamlit skills
+.agents/
+
+# Fichiers temporaires
+*.log
