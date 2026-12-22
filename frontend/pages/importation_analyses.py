@@ -10,6 +10,7 @@ import pytesseract
 from PIL import Image
 
 from frontend.services.patient_service import get_rendez_vous
+from agent.agent_actions import run_agent_resume_analyses
 
 
 # Chemin de Tesseract
@@ -221,11 +222,9 @@ def show_importation_analyses():
 
                 if texte:
 
-                    from agent.agent import generer_resume_analyses
-
                     with st.spinner("Génération du résumé IA en cours..."):
 
-                        succes, resume = generer_resume_analyses(texte)
+                        succes, resume = run_agent_resume_analyses(texte)
 
                     if succes:
 
