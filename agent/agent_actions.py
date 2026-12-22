@@ -10,7 +10,8 @@ import requests
 
 from agent.prompts import (
     SUMMARY_TOOL_CALLING_PROMPT,
-    EMAIL_TOOL_CALLING_PROMPT
+    EMAIL_TOOL_CALLING_PROMPT,
+    MEDIASSIST_AGENT_SYSTEM_PROMPT
 )
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
@@ -69,7 +70,7 @@ def _demander_tool_call(system_prompt, user_message, tools, nom_outil_attendu):
             json={
                 "model": MODEL_NAME,
                 "messages": [
-                    {"role": "system", "content": system_prompt},
+                    {"role": "system", "content": MEDIASSIST_AGENT_SYSTEM_PROMPT + "\\n\\n" + system_prompt},
                     {"role": "user", "content": user_message}
                 ],
                 "tools": tools,
