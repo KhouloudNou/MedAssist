@@ -95,7 +95,11 @@ if st.session_state["user"] is None:
 
         else:
 
-            cookie_manager.delete("mediassist_session")
+            try:
+                cookie_manager.delete("mediassist_session")
+            except KeyError:
+                pass
+
             st.session_state["user"] = None
             st.session_state["session_token"] = None
 
@@ -111,7 +115,10 @@ def deconnexion():
     if token:
         logout_user(token)
 
-    cookie_manager.delete("mediassist_session")
+    try:
+        cookie_manager.delete("mediassist_session")
+    except KeyError:
+        pass
 
     st.session_state["user"] = None
     st.session_state["session_token"] = None
