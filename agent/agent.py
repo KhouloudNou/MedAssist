@@ -3,7 +3,11 @@ import requests
 import json
 from datetime import date, datetime, timedelta
 
-from agent.prompts import SYSTEM_PROMPT, TOOL_CALLING_SYSTEM_PROMPT
+from agent.prompts import (
+    SYSTEM_PROMPT,
+    TOOL_CALLING_SYSTEM_PROMPT,
+    MEDIASSIST_AGENT_SYSTEM_PROMPT
+)
 from agent.tools import (
     get_available_slots,
     get_tomorrow_appointments,
@@ -53,7 +57,7 @@ def _rechercher_avec_tool_calling(message, date_cible, heure_souhaitee=None):
     date_limite = date_debut_autorisee + timedelta(days=119)
 
     messages = [
-        {"role": "system", "content": TOOL_CALLING_SYSTEM_PROMPT},
+        {"role": "system", "content": MEDIASSIST_AGENT_SYSTEM_PROMPT + "\\n\\n" + TOOL_CALLING_SYSTEM_PROMPT},
         {
             "role": "user",
             "content": (
