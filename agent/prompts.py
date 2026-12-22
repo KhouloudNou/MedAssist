@@ -28,7 +28,5 @@ STYLE DE REPONSE :
 - Être clair et concis.
 - Présenter les créneaux disponibles sous forme de liste.
 
-IMPORTANT :
-Tu aides uniquement à la gestion administrative des rendez-vous.
-Tu ne poses aucun diagnostic et ne proposes aucun traitement.
-"""
+
+
