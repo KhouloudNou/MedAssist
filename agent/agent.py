@@ -1,8 +1,9 @@
 
 import requests
+import json
 from datetime import date, datetime, timedelta
 
-from agent.prompts import SYSTEM_PROMPT
+from agent.prompts import SYSTEM_PROMPT, TOOL_CALLING_SYSTEM_PROMPT
 from agent.tools import (
     get_available_slots,
     get_tomorrow_appointments,
@@ -13,6 +14,260 @@ from frontend.services.email_service import envoyer_email
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL_NAME = "qwen2.5:3b"
+
+# =====================================
+# OUTIL DECLARE POUR LE TOOL CALLING
+# =====================================
+
+APPOINTMENT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_available_slots",
+            "description": (
+                "Consulter le calendrier du cabinet et retourner les créneaux "
+                "réellement disponibles entre deux dates."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "date_debut": {
+                        "type": "string",
+                        "description": "Date de début au format YYYY-MM-DD."
+                    },
+                    "date_fin": {
+                        "type": "string",
+                        "description": "Date de fin au format YYYY-MM-DD."
+                    }
+                },
+                "required": ["date_debut", "date_fin"]
+            }
+        }
+    }
+]
+
+
+def _rechercher_avec_tool_calling(message, date_cible, heure_souhaitee=None):
+    """Le LLM choisit quand appeler l'outil; Python l'exécute et valide."""
+    date_debut_autorisee = max(date_cible, date.today())
+    date_limite = date_debut_autorisee + timedelta(days=119)
+
+    messages = [
+        {"role": "system", "content": TOOL_CALLING_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": (
+                f"Demande : {message}\n"
+                f"Date cible : {date_cible.isoformat()}\n"
+                f"Heure souhaitée : {heure_souhaitee or 'Non précisée'}\n"
+                f"Aujourd'hui : {date.today().isoformat()}\n"
+                f"Début autorisé : {date_debut_autorisee.isoformat()}\n"
+                f"Fin maximale : {date_limite.isoformat()}\n"
+                "Consulte le calendrier avec l'outil avant de répondre."
+            )
+        }
+    ]
+
+    slots_trouves = {}
+    plages_recherchees = set()
+    derniere_date_recherchee = None
+    nombre_appels = 0
+    max_appels = 6
+
+    for _ in range(max_appels):
+        try:
+            response = requests.post(
+                OLLAMA_URL,
+                json={
+                    "model": MODEL_NAME,
+                    "messages": messages,
+                    "tools": APPOINTMENT_TOOLS,
+                    "stream": False,
+                    "options": {"temperature": 0.1}
+                },
+                timeout=180
+            )
+            response.raise_for_status()
+            assistant_message = response.json()["message"]
+        except requests.RequestException as e:
+            return {"message": f"Erreur Ollama : {e}", "slots": []}
+        except (KeyError, ValueError) as e:
+            return {"message": f"Réponse Ollama invalide : {e}", "slots": []}
+
+        tool_calls = assistant_message.get("tool_calls") or []
+        if not tool_calls:
+            break
+
+        messages.append(assistant_message)
+
+        for tool_call in tool_calls:
+            function = tool_call.get("function", {})
+            tool_name = function.get("name")
+            arguments = function.get("arguments", {})
+
+            if tool_name != "get_available_slots":
+                messages.append({
+                    "role": "tool",
+                    "tool_name": str(tool_name),
+                    "content": "Outil inconnu. Utilise get_available_slots."
+                })
+                continue
+
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except json.JSONDecodeError:
+                    arguments = {}
+
+            try:
+                debut = date.fromisoformat(arguments["date_debut"])
+                fin = date.fromisoformat(arguments["date_fin"])
+            except (KeyError, TypeError, ValueError):
+                messages.append({
+                    "role": "tool",
+                    "tool_name": tool_name,
+                    "content": (
+                        "Dates invalides. Fournis date_debut et date_fin "
+                        "au format YYYY-MM-DD."
+                    )
+                })
+                continue
+
+            # Le LLM ne peut pas dépasser la fenêtre autorisée.
+            if (
+                fin < debut
+                or debut < date_debut_autorisee
+                or fin > date_limite
+                or (fin - debut).days > 119
+            ):
+                messages.append({
+                    "role": "tool",
+                    "tool_name": tool_name,
+                    "content": (
+                        "Plage refusée. Recherche entre "
+                        f"{date_debut_autorisee.isoformat()} et "
+                        f"{date_limite.isoformat()} uniquement."
+                    )
+                })
+                continue
+
+            plage = (debut.isoformat(), fin.isoformat())
+            if plage in plages_recherchees:
+                messages.append({
+                    "role": "tool",
+                    "tool_name": tool_name,
+                    "content": "Cette période a déjà été recherchée. Élargis ou termine."
+                })
+                continue
+
+            plages_recherchees.add(plage)
+            derniere_date_recherchee = max(fin, derniere_date_recherchee or fin)
+
+            resultat = get_available_slots(debut.isoformat(), fin.isoformat())
+
+            if isinstance(resultat, dict) and "error" in resultat:
+                return {"message": resultat["error"], "slots": []}
+
+            if not isinstance(resultat, list):
+                return {
+                    "message": "Format inattendu retourné par le calendrier.",
+                    "slots": []
+                }
+
+            for slot in resultat:
+                if isinstance(slot, dict) and slot.get("date") and slot.get("heure"):
+                    slots_trouves[(slot["date"], slot["heure"])] = slot
+
+            nombre_appels += 1
+            messages.append({
+                "role": "tool",
+                "tool_name": tool_name,
+                "content": json.dumps(resultat, ensure_ascii=False)
+            })
+
+            if nombre_appels >= max_appels:
+                break
+
+        if nombre_appels >= max_appels:
+            break
+
+    if not slots_trouves:
+        if derniere_date_recherchee and derniere_date_recherchee >= date_limite:
+            return {
+                "message": "Aucun créneau disponible dans les 120 jours de recherche.",
+                "slots": []
+            }
+        if not plages_recherchees:
+            return {
+                "message": (
+                    "L'agent n'a pas lancé la recherche des disponibilités. "
+                    "Veuillez réessayer."
+                ),
+                "slots": []
+            }
+        return {
+            "message": (
+                "Aucun créneau trouvé dans les périodes consultées. "
+                "L'agent n'a pas terminé toute la période de recherche."
+            ),
+            "slots": []
+        }
+
+    # Le classement garantit que seuls les créneaux réels sont proposés.
+    if heure_souhaitee:
+        heure_cible = datetime.strptime(heure_souhaitee, "%H:%M").time()
+        cible = datetime.combine(date_cible, heure_cible)
+
+        slots_tries = sorted(
+            slots_trouves.values(),
+            key=lambda slot: abs(
+                (
+                    datetime.combine(
+                        date.fromisoformat(slot["date"]),
+                        datetime.strptime(slot["heure"], "%H:%M").time()
+                    ) - cible
+                ).total_seconds()
+            )
+        )
+
+        exact = any(
+            slot["date"] == date_cible.isoformat()
+            and slot["heure"] == heure_souhaitee
+            for slot in slots_tries
+        )
+        meme_jour = any(
+            slot["date"] == date_cible.isoformat()
+            for slot in slots_tries
+        )
+
+        if exact:
+            texte = "Le créneau demandé est disponible."
+        elif meme_jour:
+            texte = (
+                "Le créneau demandé est indisponible. "
+                "Voici les horaires les plus proches le même jour."
+            )
+        else:
+            texte = (
+                "Voici les prochaines disponibilités les plus proches "
+                "de la date et de l'heure demandées."
+            )
+    else:
+        slots_tries = sorted(
+            slots_trouves.values(),
+            key=lambda slot: (
+                abs((date.fromisoformat(slot["date"]) - date_cible).days),
+                slot["date"],
+                slot["heure"]
+            )
+        )
+        texte = (
+            "Voici les créneaux disponibles les plus proches "
+            "de la date de contrôle prévue."
+        )
+
+    return preparer_resultat(texte, slots_tries[:5])
+
 
 
 # =====================================
@@ -74,195 +329,41 @@ def preparer_resultat(message, slots):
 # =====================================
 
 def run_agent(message, date_debut, heure_souhaitee):
-
-    date_demandee = date.fromisoformat(date_debut)
-    limite = date_demandee + timedelta(days=119)
-
-    def rechercher(debut, fin):
-
-        if debut > limite:
-            return []
-
-        return get_available_slots(
-            debut.isoformat(),
-            min(fin, limite).isoformat()
-        )
-
-    # 1. Vérifier la date demandée
-    slots = rechercher(date_demandee, date_demandee)
-
-    if isinstance(slots, dict) and "error" in slots:
+    try:
+        date_demandee = date.fromisoformat(date_debut)
+        datetime.strptime(heure_souhaitee, "%H:%M")
+    except (TypeError, ValueError):
         return {
-            "message": slots["error"],
+            "message": "La date ou l'heure demandée est invalide.",
             "slots": []
         }
 
-    # 2. Vérifier le créneau exact
-    exact = [
-        slot for slot in slots
-        if slot["date"] == date_debut
-        and slot["heure"] == heure_souhaitee
-    ]
+    if date_demandee < date.today():
+        return {
+            "message": "La date demandée ne peut pas être dans le passé.",
+            "slots": []
+        }
 
-    if exact:
-        return preparer_resultat(
-            "Le créneau demandé est disponible.",
-            exact
-        )
-
-    # 3. Chercher les horaires les plus proches le même jour
-    if slots:
-
-        slots.sort(
-            key=lambda slot: abs(
-                (
-                    datetime.strptime(slot["heure"], "%H:%M")
-                    - datetime.strptime(heure_souhaitee, "%H:%M")
-                ).total_seconds()
-            )
-        )
-
-        return preparer_resultat(
-            "Le créneau demandé est indisponible. "
-            "Voici les horaires les plus proches le même jour.",
-            slots[:5]
-        )
-
-    # 4. Chercher dans les 7 prochains jours
-    fin_semaine = min(
-        date_demandee + timedelta(days=6),
-        limite
+    return _rechercher_avec_tool_calling(
+        message,
+        date_demandee,
+        heure_souhaitee
     )
-
-    slots = rechercher(
-        date_demandee + timedelta(days=1),
-        fin_semaine
-    )
-
-    if isinstance(slots, dict) and "error" in slots:
-        return {"message": slots["error"], "slots": []}
-
-    if slots:
-        return preparer_resultat(
-            "Aucun créneau disponible le jour demandé. "
-            "Voici les prochaines disponibilités de la semaine.",
-            slots[:5]
-        )
-
-    # 5. Chercher jusqu'à la fin du mois
-    if date_demandee.month == 12:
-        fin_mois = date(
-            date_demandee.year + 1, 1, 1
-        ) - timedelta(days=1)
-    else:
-        fin_mois = date(
-            date_demandee.year,
-            date_demandee.month + 1,
-            1
-        ) - timedelta(days=1)
-
-    if fin_mois > fin_semaine:
-
-        slots = rechercher(
-            fin_semaine + timedelta(days=1),
-            fin_mois
-        )
-
-        if isinstance(slots, dict) and "error" in slots:
-            return {"message": slots["error"], "slots": []}
-
-        if slots:
-            return preparer_resultat(
-                "Aucune disponibilité cette semaine. "
-                "Voici les prochaines disponibilités du mois.",
-                slots[:5]
-            )
-
-    # 6. Chercher dans les mois suivants
-    debut_suivant = max(
-        fin_mois + timedelta(days=1),
-        date_demandee + timedelta(days=1)
-    )
-
-    if debut_suivant <= limite:
-
-        slots = rechercher(debut_suivant, limite)
-
-        if isinstance(slots, dict) and "error" in slots:
-            return {"message": slots["error"], "slots": []}
-
-        if slots:
-            return preparer_resultat(
-                "Aucune disponibilité dans le mois demandé. "
-                "Voici les prochaines disponibilités.",
-                slots[:5]
-            )
-
-    return {
-        "message": "Aucun rendez-vous disponible dans les 120 prochains jours.",
-        "slots": []
-    }
-
 
 # =====================================
 # RECHERCHE DES CRENEAUX DE CONTROLE
 # =====================================
 
 def run_agent_controle(message, date_controle_prevue):
-
     try:
         date_cible = date.fromisoformat(date_controle_prevue)
-    except ValueError:
+    except (TypeError, ValueError):
         return {
             "message": "La date du contrôle est invalide.",
             "slots": []
         }
 
-    # Ne pas rechercher dans le passé
-    date_debut = max(date_cible, date.today())
-
-    # Recherche sur une période de 120 jours
-    date_fin = date_debut + timedelta(days=119)
-
-    slots = get_available_slots(
-        date_debut.isoformat(),
-        date_fin.isoformat()
-    )
-
-    if isinstance(slots, dict) and "error" in slots:
-        return {
-            "message": slots["error"],
-            "slots": []
-        }
-
-    if not slots:
-        return {
-            "message": "Aucun créneau disponible pour ce contrôle dans les 120 prochains jours.",
-            "slots": []
-        }
-
-    # Trier les créneaux selon leur proximité avec la date prévue
-    slots.sort(
-        key=lambda slot: (
-            abs(
-                (
-                    date.fromisoformat(slot["date"]) - date_cible
-                ).days
-            ),
-            slot["date"],
-            slot["heure"]
-        )
-    )
-
-    meilleurs_slots = slots[:5]
-
-    return preparer_resultat(
-        message + "\nDate de contrôle souhaitée : "
-        + date_cible.strftime("%d/%m/%Y")
-        + ". Présente les créneaux les plus proches.",
-        meilleurs_slots
-    )
-
+    return _rechercher_avec_tool_calling(message, date_cible)
 
 # =====================================
 # RAPPELS DES RENDEZ-VOUS DE DEMAIN
