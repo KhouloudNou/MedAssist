@@ -44,3 +44,4 @@ REGLES OBLIGATOIRES :
 - La secrétaire garde toujours la décision finale.
 
 Réponds en français simple.
+"""
