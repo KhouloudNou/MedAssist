@@ -8,7 +8,7 @@ from frontend.services.patient_service import (
 )
 
 from agent.tools import get_tomorrow_appointments
-from agent.agent import envoyer_rappel_patient
+from agent.agent_actions import run_agent_envoyer_rappel_patient
 
 
 def show_rendez_vous_liste():
@@ -136,8 +136,9 @@ def show_rendez_vous_liste():
 
                             with st.spinner("Envoi en cours..."):
 
-                                succes, message = envoyer_rappel_patient(
-                                    rdv["appointment_id"]
+                                succes, message = run_agent_envoyer_rappel_patient(
+                                    rdv["appointment_id"],
+                                    confirmation_secretaire=True
                                 )
 
                             if succes:
