@@ -1,7 +1,7 @@
 
 import streamlit as st
 from pathlib import Path
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from frontend.services.patient_service import get_rendez_vous
 
@@ -49,8 +49,14 @@ def show_dossiers_patients_medecin():
         except (ValueError, TypeError):
             continue
 
-        # Garder uniquement les rendez-vous dont l'heure n'est pas passée
-        if heure_rdv >= heure_actuelle:
+        debut_consultation = datetime.combine(
+            date.today(),
+            heure_rdv
+        )
+        fin_consultation = debut_consultation + timedelta(minutes=30)
+
+        # Garder les rendez-vous a venir et les consultations en cours
+        if datetime.now() < fin_consultation:
             patients_aujourd_hui.append(rdv)
 
     st.subheader("Patients ayant un rendez-vous aujourd'hui")
