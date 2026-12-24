@@ -75,7 +75,7 @@ TOOLS = [
                     "telephone": {"type": "string"},
                     "email": {"type": "string"}
                 },
-                "required": ["nom", "prenom", "telephone", "email"]
+                "required": ["nom", "prenom", "telephone"]
             }
         }
     }
