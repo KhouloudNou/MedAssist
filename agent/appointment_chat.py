@@ -183,6 +183,8 @@ def _executer_outil(name, args, state):
 
         state["slots"] = slots
         state["selected_slot"] = None
+        state["patient"] = None
+        state["new_patient"] = None
         state["ready_to_confirm"] = False
         return {"requested_date": target.isoformat(), "requested_time": heure or None, "available_slots": slots}
 
@@ -198,6 +200,8 @@ def _executer_outil(name, args, state):
         return {"selected_slot": state["selected_slot"], "next_step": "Demander le téléphone du patient."}
 
     if name == "rechercher_patient_par_telephone":
+        if not state.get("selected_slot"):
+            return {"error": "Choisis d'abord un créneau disponible."}
         telephone = str(args.get("telephone", "")).strip()
         if len(telephone) < 6:
             return {"error": "Numéro de téléphone incomplet."}
