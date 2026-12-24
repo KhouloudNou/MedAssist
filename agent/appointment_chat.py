@@ -202,9 +202,10 @@ def _executer_outil(name, args, state):
         if len(telephone) < 6:
             return {"error": "Numéro de téléphone incomplet."}
         patient = find_patient_by_phone(telephone)
-        if isinstance(patient, dict) and patient.get("error"):
+        if patient is None or (isinstance(patient, dict) and patient.get("error")):
             state["patient"] = None
             state["new_patient"] = None
+            state["ready_to_confirm"] = False
             return {"found": False, "message": "Aucun patient avec ce numéro. Demander nom et prénom; email facultatif."}
         if not isinstance(patient, dict):
             return {"error": "Impossible de vérifier le patient pour le moment."}
