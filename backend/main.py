@@ -18,6 +18,8 @@ app = FastAPI(
     version="1.0.0"
 )
 
+app.include_router(appointment_chat_router)
+
 
 # =====================================
 # MODELES
