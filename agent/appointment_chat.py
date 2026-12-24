@@ -105,6 +105,8 @@ OBJECTIF : préparer un rendez-vous en conversation.
    enregistré.
 7. Si une information manque, pose une seule question à la fois.
 
+DATE DU JOUR : {today}
+
 ETAT ACTUEL :
 {state}
 
@@ -145,6 +147,8 @@ def _executer_outil(name, args, state):
 
         if target < date.today():
             return {"error": "La date demandée est passée."}
+        if target > date.today() + timedelta(days=119):
+            return {"error": "La recherche est limitée aux 120 prochains jours."}
 
         heure = (args.get("heure_souhaitee") or "").strip()
         if heure:
@@ -210,12 +214,16 @@ def _executer_outil(name, args, state):
         return {"found": True, "patient": {k: patient.get(k) for k in ("id", "nom", "prenom", "telephone", "email")}}
 
     if name == "confirmer_identite_patient":
+        if not state.get("selected_slot"):
+            return {"error": "Sélectionne d'abord un créneau disponible."}
         if not state.get("patient") or args.get("confirmation") is not True:
             return {"error": "Identité non confirmée."}
         state["ready_to_confirm"] = True
         return {"confirmed": True, "message": "Identité confirmée. Le récapitulatif peut être présenté."}
 
     if name == "preparer_nouveau_patient":
+        if not state.get("selected_slot"):
+            return {"error": "Sélectionne d'abord un créneau disponible."}
         nom = str(args.get("nom", "")).strip()
         prenom = str(args.get("prenom", "")).strip()
         telephone = str(args.get("telephone", "")).strip()
