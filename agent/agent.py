@@ -595,98 +595,119 @@ def envoyer_rappel_patient(appointment_id):
 # RESUME IA DES ANALYSES MEDICALES
 # =====================================
 
-def generer_resume_analyses(texte_ocr):
+import re
+import unicodedata
 
-    if not texte_ocr.strip():
+
+def _normaliser_texte_comparaison(texte):
+    texte = unicodedata.normalize("NFKD", texte or "")
+    texte = "".join(c for c in texte if not unicodedata.combining(c))
+    texte = re.sub(r"[^a-zA-Z0-9]+", " ", texte.lower())
+    return " ".join(texte.split())
+
+
+def _taux_lignes_reprises(texte_ocr, resume):
+    lignes_ocr = [
+        _normaliser_texte_comparaison(ligne)
+        for ligne in texte_ocr.splitlines()
+        if len(_normaliser_texte_comparaison(ligne)) >= 12
+    ]
+    lignes_resume = _normaliser_texte_comparaison(resume)
+    if not lignes_ocr:
+        return 0.0
+    reprises = sum(1 for ligne in lignes_ocr if ligne in lignes_resume)
+    return reprises / len(lignes_ocr)
+
+
+def _resume_secours_analyses(texte_ocr):
+    """Fallback conservateur: conserver les lignes OCR utiles sans les réinterpréter."""
+    lignes = [
+        " ".join(ligne.split())
+        for ligne in texte_ocr.splitlines()
+        if any(char.isdigit() for char in ligne) and len(ligne.strip()) > 2
+    ][:20]
+    if not lignes:
+        lignes = ["Aucun résultat chiffré exploitable n'a pu être isolé du texte OCR."]
+    contenu = "\n".join(f"- {ligne}" for ligne in lignes)
+    return (
+        "### Résultats repérés dans le document\n"
+        f"{contenu}\n\n"
+        "Le résumé automatique n'a pas pu reformuler les résultats de façon suffisamment fiable. "
+        "Vérifier les lignes avec le document original. Aucune interprétation médicale n'a été ajoutée.\n\n"
+        "Le médecin doit vérifier ce résumé avec le document original."
+    )
+
+
+def generer_resume_analyses(texte_ocr):
+    """Faire reformuler les analyses par l'IA, avec garde-fous anti-invention et anti-copie."""
+    if not isinstance(texte_ocr, str) or not texte_ocr.strip():
         return False, "Aucun texte extrait du document."
 
-   
     system_prompt_medical = """
-    Tu es un assistant de synthèse de documents médicaux
-    destiné à aider le médecin à lire les analyses du patient.
+Tu es un assistant de synthèse de comptes rendus et résultats d'analyses médicales.
+Tu aides le médecin à parcourir plus rapidement le document original.
 
-    OBJECTIF :
-    Présenter clairement et simplement les informations
-    réellement présentes dans le document fourni.
+MISSION:
+Produis une synthèse réellement reformulée, courte, claire et professionnelle.
+Ne recopie pas les paragraphes OCR. Regroupe les résultats par importance.
 
-    REGLES OBLIGATOIRES :
-    - Utilise uniquement les informations du document.
-    - N'invente aucune donnée, valeur, date ou information.
-    - Ne suppose jamais que le document est fictif.
-    - Ne donne aucun diagnostic.
-    - Ne propose aucun traitement ni prescription.
-    - Ne donne aucune recommandation médicale.
-    - Ne répète pas des informations générales inutiles.
-    - Ne crée pas de points à vérifier s'ils ne sont pas
-      réellement justifiés par le contenu du document.
-    - Conserve exactement les noms des analyses, les résultats,
-      les unités et les valeurs de référence.
-    - Ne modifie jamais les valeurs numériques.
-    - Si une information est illisible, indique-le clairement.
-    - Si une information n'existe pas dans le document,
-      ne l'invente pas et ne crée pas une rubrique inutile.
+STRUCTURE OBLIGATOIRE:
+1. Synthèse rapide: une ou deux phrases qui décrivent uniquement le contenu du document.
+2. Résultats hors intervalle: en premier, uniquement lorsqu'une valeur et son intervalle
+   de référence sont explicitement présents et permettent la comparaison.
+3. Autres résultats: regroupe les résultats restants en lignes courtes.
+4. Éléments illisibles ou ambigus: uniquement s'il y en a réellement.
 
-    FORMAT DU RESUME :
+REGLES DE FIDELITE:
+- Utilise exclusivement les informations du texte fourni.
+- Conserve exactement chaque nom d'analyse, valeur numérique, unité et intervalle de référence.
+- N'invente aucune valeur, unité, norme, date, identité ou conclusion.
+- Ne transforme jamais une valeur en diagnostic.
+- Ne donne ni diagnostic, ni traitement, ni prescription, ni conseil médical.
+- Si une valeur est présente sans intervalle de référence, ne la classe pas comme normale ou anormale.
+- Si la comparaison est impossible, indique que le document ne fournit pas la référence.
+- Signale les éléments OCR incertains sans essayer de les deviner.
+- Ne crée pas de section vide.
+- N'ajoute pas d'informations générales.
+- Reformule les explications en français simple; les noms et valeurs des analyses restent fidèles.
+- Le résultat doit être nettement plus synthétique que le texte OCR.
 
-    1. Résumé des analyses :
-       Présente les analyses et leurs résultats.
+Termine exactement par:
+"Le médecin doit vérifier ce résumé avec le document original."
+"""
 
-    2. Valeurs de référence :
-       Présente les valeurs de référence lorsqu'elles existent.
-
-    3. Observations sur les résultats :
-       Indique uniquement si une valeur est supérieure,
-       inférieure ou dans l'intervalle de référence fourni.
-       Ne transforme pas cette comparaison en diagnostic.
-
-    4. Informations illisibles :
-       Mentionne uniquement les éléments réellement illisibles,
-       si nécessaire.
-
-    STYLE :
-    - Français simple, clair et professionnel.
-    - Réponses courtes et directes.
-    - Utilise des listes pour faciliter la lecture.
-    - Pas de longues introductions.
-    - Pas de conclusion répétitive.
-
-    Termine par :
-    "Le médecin doit vérifier ce résumé avec le document original."
-    """
-
+    retry_prompt = system_prompt_medical + """
+ATTENTION: ta réponse précédente ressemblait trop à une copie de l'OCR.
+Recommence en reformulant et en regroupant les informations.
+Ne recopie pas les phrases du document. Garde seulement les noms des tests,
+les chiffres, unités et intervalles nécessaires à la fidélité.
+La synthèse doit être courte et lisible par un médecin.
+"""
 
     try:
-        response = requests.post(
-            OLLAMA_URL,
-            json={
-                "model": MODEL_NAME,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": system_prompt_medical
-                    },
-                    {
-                        "role": "user",
-                        "content": texte_ocr
-                    }
-                ],
-                "stream": False,
-                "options": {
-                    "temperature": 0.1
-                }
-            },
-            timeout=180
-        )
+        for tentative in range(2):
+            prompt = system_prompt_medical if tentative == 0 else retry_prompt
+            response = requests.post(
+                OLLAMA_URL,
+                json={
+                    "model": MODEL_NAME,
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": texte_ocr}
+                    ],
+                    "stream": False,
+                    "options": {"temperature": 0.1}
+                },
+                timeout=180
+            )
+            response.raise_for_status()
+            resume = response.json()["message"]["content"].strip()
+            if resume and _taux_lignes_reprises(texte_ocr, resume) <= 0.60:
+                return True, resume
 
-        response.raise_for_status()
-
-        resume = response.json()["message"]["content"]
-
-        return True, resume.strip()
+        return True, _resume_secours_analyses(texte_ocr)
 
     except requests.RequestException as e:
         return False, f"Erreur Ollama : {e}"
-    except (KeyError, ValueError) as e:
+    except (KeyError, ValueError, TypeError) as e:
         return False, f"Erreur de réponse IA : {e}"
-
-

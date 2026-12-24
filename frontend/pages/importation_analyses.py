@@ -238,7 +238,22 @@ def show_importation_analyses():
                         )
 
                         st.success(
-                            "Document enregistré et traitement IA terminé."
+                            "Document enregistré et synthèse IA générée."
+                        )
+
+                        if resume.startswith("### Résultats repérés dans le document"):
+                            st.warning(
+                                "La reformulation IA n'a pas passé le contrôle de fidélité. "
+                                "Un relevé conservateur des lignes OCR est affiché; "
+                                "le médecin doit vérifier le document original."
+                            )
+                        else:
+                            st.markdown("### Synthèse IA destinée au médecin")
+                            st.markdown(resume)
+
+                        st.caption(
+                            "Cette synthèse aide à la lecture; elle ne remplace pas "
+                            "le compte rendu original ni la vérification du médecin."
                         )
 
                     else:

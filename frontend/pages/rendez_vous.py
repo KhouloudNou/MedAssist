@@ -2,12 +2,10 @@
 import streamlit as st
 from datetime import date
 
-from agent.agent import run_agent, run_agent_controle
+from agent.agent import run_agent_controle
 from agent.tools import create_appointment
-from frontend.services.patient_service import (
-    get_patients,
-    get_controles_a_planifier
-)
+from agent.appointment_chat import initial_state, process_appointment_message, confirmer_rendez_vous
+from frontend.services.patient_service import get_controles_a_planifier
 
 
 def show_rendez_vous():
@@ -215,259 +213,99 @@ def show_rendez_vous():
                 st.rerun()
 
     st.divider()
+    st.markdown("### Prise de rendez-vous avec MediAssist")
+    st.caption(
+        "Décris naturellement la demande. L'assistant consulte le calendrier, "
+        "t'aide à choisir un créneau et prépare le rendez-vous."
+    )
 
-    # =====================================
-    # RENDEZ-VOUS CLASSIQUES
-    # =====================================
+    if "appointment_chat_state" not in st.session_state:
+        st.session_state["appointment_chat_state"] = initial_state()
+    if "appointment_chat_history" not in st.session_state:
+        st.session_state["appointment_chat_history"] = []
 
-    st.markdown("### Gestion des rendez-vous")
-    st.markdown("### Ajouter un rendez-vous")
+    state = st.session_state["appointment_chat_state"]
+    history = st.session_state["appointment_chat_history"]
 
-    col1, col2 = st.columns(2)
+    if st.button("Nouvelle conversation", key="reset_appointment_chat"):
+        st.session_state["appointment_chat_state"] = initial_state()
+        st.session_state["appointment_chat_history"] = []
+        st.rerun()
 
-    with col1:
+    for message in history:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
 
-        date_rdv = st.date_input(
-            "Date souhaitée",
-            value=None,
-            min_value=date.today(),
-            key="date_rdv_classique"
-        )
+    user_message = st.chat_input(
+        "Ex. : Je voudrais un rendez-vous jeudi vers 10h..."
+    )
 
-    with col2:
-
-        heure_rdv = st.time_input(
-            "Heure souhaitée",
-            value=None,
-            step=1800,
-            key="heure_rdv_classique"
-        )
-
-    if st.button(
-        "Ajouter un rendez-vous",
-        type="primary",
-        key="ajouter_rdv_classique"
-    ):
-
-        if date_rdv is None or heure_rdv is None:
-
-            st.warning("Veuillez choisir une date et une heure.")
-
-        else:
-
-            date_rdv_texte = date_rdv.isoformat()
-            heure_rdv_texte = heure_rdv.strftime("%H:%M")
-
-            with st.spinner(
-                "MediAssist Agent recherche les disponibilités..."
-            ):
-
-                resultat = run_agent(
-                    f"Je souhaite un rendez-vous le "
-                    f"{date_rdv_texte} à {heure_rdv_texte}.",
-                    date_rdv_texte,
-                    heure_rdv_texte
-                )
-
-            st.session_state["resultat_agent"] = resultat
-            st.session_state["creneau_selectionne"] = None
-            st.session_state["creneau_valide"] = None
-            st.session_state["rdv_choix_patient"] = False
-            st.session_state["recherche_patient_active"] = False
-            st.session_state["patient_rdv_trouve"] = None
-
-            st.rerun()
-
-    # =====================================
-    # RESULTAT DE L'AGENT - RDV CLASSIQUE
-    # =====================================
-
-    if st.session_state.get("resultat_agent") is not None:
-
-        resultat = st.session_state["resultat_agent"]
-
-        st.markdown("### MediAssist Agent")
-
-        st.markdown(resultat["message"])
-
-        slots = resultat["slots"]
-
-        if slots:
-
-            st.markdown("### Choisir un créneau")
-
-            choix = {
-                f'{slot["date"]} à {slot["heure"]}': slot
-                for slot in slots
-            }
-
-            selection = st.radio(
-                "Sélectionnez une disponibilité :",
-                options=list(choix.keys()),
-                key="choix_creneau"
+    if user_message:
+        history.append({"role": "user", "content": user_message})
+        with st.spinner("MediAssist réfléchit et consulte les outils nécessaires..."):
+            answer, state = process_appointment_message(
+                user_message,
+                state,
+                history[:-1]
             )
+        history.append({"role": "assistant", "content": answer})
+        st.session_state["appointment_chat_state"] = state
+        st.session_state["appointment_chat_history"] = history
+        st.rerun()
 
-            st.session_state["creneau_selectionne"] = choix[selection]
-
-            if st.button(
-                "Continuer avec ce créneau",
-                type="primary",
-                key="continuer_rdv"
-            ):
-
-                st.session_state["creneau_valide"] = choix[selection]
-                st.session_state["rdv_choix_patient"] = True
-
-                st.rerun()
-
-    # =====================================
-    # CHOIX DU PATIENT - RDV CLASSIQUE
-    # =====================================
-
-    if st.session_state.get("rdv_choix_patient", False):
-
-        creneau = st.session_state["creneau_valide"]
+    state = st.session_state["appointment_chat_state"]
+    if state.get("ready_to_confirm"):
+        slot = state.get("selected_slot") or {}
+        patient = state.get("patient") or state.get("new_patient") or {}
 
         st.divider()
+        st.markdown("#### Récapitulatif avant enregistrement")
+        st.write(f"**Patient :** {patient.get('prenom', '')} {patient.get('nom', '')}")
+        st.write(f"**Téléphone :** {patient.get('telephone') or 'Non renseigné'}")
+        st.write(f"**Email :** {patient.get('email') or 'Non renseigné'}")
+        st.write(f"**Date :** {slot.get('date', '')}")
+        st.write(f"**Heure :** {slot.get('heure', '')}")
+        st.warning("Aucune donnée n'est encore enregistrée. Confirme uniquement si le récapitulatif est correct.")
 
-        st.markdown("### Sélection du patient")
-
-        st.info(
-            f'Rendez-vous sélectionné : '
-            f'{creneau["date"]} à {creneau["heure"]}'
-        )
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
             if st.button(
-                "Nouveau patient",
+                "Confirmer et enregistrer le rendez-vous",
+                type="primary",
+                key="confirm_chat_appointment",
                 use_container_width=True
             ):
-
-                st.session_state["pending_rendez_vous"] = creneau
-                st.session_state["patient_id"] = None
-                st.session_state["page"] = "Ajouter un patient"
-
-                st.rerun()
-
-        with col2:
-
-            if st.button(
-                "Patient existant",
-                use_container_width=True
-            ):
-
-                st.session_state["recherche_patient_active"] = True
-
-                st.rerun()
-
-    # =====================================
-    # RECHERCHE D'UN PATIENT EXISTANT
-    # =====================================
-
-    if st.session_state.get("recherche_patient_active", False):
-
-        st.markdown("### Sélectionner un patient existant")
-
-        patients = get_patients()
-
-        if patients is None:
-
-            st.error("Impossible de récupérer la liste des patients.")
-
-        elif isinstance(patients, dict) and "error" in patients:
-
-            st.error(patients["error"])
-
-        elif not patients:
-
-            st.info("Aucun patient enregistré.")
-
-        else:
-
-            patients_par_label = {
-                f'{p["prenom"]} {p["nom"]} - '
-                f'{p.get("telephone") or "Sans téléphone"} '
-                f'(N° {p["id"]})': p
-                for p in patients
-            }
-
-            choix_patient = st.selectbox(
-                "Choisir un patient",
-                options=list(patients_par_label.keys()),
-                index=None,
-                placeholder="Sélectionner un patient...",
-                key="selection_patient_existant"
-            )
-
-            if st.button(
-                "Sélectionner ce patient",
-                type="primary"
-            ):
-
-                if choix_patient is None:
-
-                    st.warning("Veuillez sélectionner un patient.")
-
+                with st.spinner("Vérification finale et enregistrement..."):
+                    result = confirmer_rendez_vous(state)
+                if isinstance(result, dict) and result.get("error"):
+                    st.error(result["error"])
+                    if result.get("status_code") == 409:
+                        state["selected_slot"] = None
+                        state["slots"] = []
+                        state["ready_to_confirm"] = False
+                        st.session_state["appointment_chat_state"] = state
+                        st.session_state["appointment_chat_history"].append({
+                            "role": "assistant",
+                            "content": "Ce créneau vient d'être réservé. Donne-moi une autre date ou demande-moi de rechercher les prochaines disponibilités."
+                        })
                 else:
-
-                    st.session_state["patient_rdv_trouve"] = (
-                        patients_par_label[choix_patient]
+                    st.success(
+                        f"Rendez-vous enregistré : {result.get('date_rendez_vous')} "
+                        f"à {result.get('heure_rendez_vous')}."
                     )
-
-                    st.rerun()
-
-    # =====================================
-    # CONFIRMATION DU RDV CLASSIQUE
-    # =====================================
-
-    patient = st.session_state.get("patient_rdv_trouve")
-
-    if patient:
-
-        st.success(
-            f'Patient trouvé : {patient["nom"]} {patient["prenom"]}'
-        )
-
-        st.write(
-            f'Téléphone : {patient.get("telephone", "")}'
-        )
-
-        if st.button(
-            "Confirmer et enregistrer le rendez-vous",
-            type="primary"
-        ):
-
-            creneau = st.session_state["creneau_valide"]
-
-            with st.spinner("Enregistrement du rendez-vous..."):
-
-                resultat = create_appointment(
-                    patient["id"],
-                    creneau["date"],
-                    creneau["heure"]
-                )
-
-            if isinstance(resultat, dict) and "error" in resultat:
-
-                st.error(resultat["error"])
-
-            else:
-
-                st.success(
-                    "Rendez-vous enregistré avec succès !"
-                )
-
-                st.session_state.pop("resultat_agent", None)
-                st.session_state.pop("creneau_selectionne", None)
-                st.session_state.pop("creneau_valide", None)
-
-                st.session_state["rdv_choix_patient"] = False
-                st.session_state["recherche_patient_active"] = False
-                st.session_state["patient_rdv_trouve"] = None
-
-                st.session_state["page"] = "Liste des rendez-vous"
-
+                    st.session_state["appointment_chat_state"] = initial_state()
+                    st.session_state["appointment_chat_history"].append({
+                        "role": "assistant",
+                        "content": "Le rendez-vous a été enregistré avec succès."
+                    })
+                st.rerun()
+        with cancel_col:
+            if st.button(
+                "Annuler",
+                key="cancel_chat_appointment",
+                use_container_width=True
+            ):
+                st.session_state["appointment_chat_state"] = initial_state()
+                st.session_state["appointment_chat_history"] = []
+                st.info("La préparation du rendez-vous a été annulée. Aucun enregistrement n'a été effectué.")
                 st.rerun()

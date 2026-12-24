@@ -9,6 +9,7 @@ import hashlib
 import secrets
 
 from backend.database import get_connection, init_db, hash_password
+from backend.appointment_chat import router as appointment_chat_router
 
 
 app = FastAPI(
@@ -16,6 +17,8 @@ app = FastAPI(
     description="API de gestion des dossiers medicaux",
     version="1.0.0"
 )
+
+app.include_router(appointment_chat_router)
 
 
 # =====================================
