@@ -9,6 +9,7 @@ import hashlib
 import secrets
 
 from backend.database import get_connection, init_db, hash_password
+from backend.appointment_chat import router as appointment_chat_router
 
 
 app = FastAPI(
