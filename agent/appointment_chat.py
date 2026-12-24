@@ -254,6 +254,7 @@ def process_appointment_message(user_message, state, history):
 
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT.format(
+            today=date.today().isoformat(),
             state=json.dumps(state, ensure_ascii=False)
         )}
     ] + safe_history + [{"role": "user", "content": user_message}]
