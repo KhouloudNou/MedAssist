@@ -57,6 +57,14 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "confirmer_identite_patient",
+            "description": "Marquer que la secrétaire a confirmé l’identité du patient existant affiché.",
+            "parameters": {"type": "object", "properties": {"confirmation": {"type": "boolean"}}, "required": ["confirmation"]}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "preparer_nouveau_patient",
             "description": "Préparer les coordonnées d'un nouveau patient sans les enregistrer.",
             "parameters": {
@@ -200,6 +208,12 @@ def _executer_outil(name, args, state):
         state["new_patient"] = None
         state["ready_to_confirm"] = False
         return {"found": True, "patient": {k: patient.get(k) for k in ("id", "nom", "prenom", "telephone", "email")}}
+
+    if name == "confirmer_identite_patient":
+        if not state.get("patient") or args.get("confirmation") is not True:
+            return {"error": "Identité non confirmée."}
+        state["ready_to_confirm"] = True
+        return {"confirmed": True, "message": "Identité confirmée. Le récapitulatif peut être présenté."}
 
     if name == "preparer_nouveau_patient":
         nom = str(args.get("nom", "")).strip()
