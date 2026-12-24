@@ -129,3 +129,23 @@ def get_controles_a_planifier():
 
     except requests.RequestException as e:
         return {"error": f"Erreur API : {str(e)}"}
+
+
+def create_chat_appointment(payload):
+    """Créer le patient éventuel et le rendez-vous après confirmation UI."""
+    try:
+        response = requests.post(
+            f"{API_URL}/appointments/chat-confirm",
+            json=payload,
+            timeout=15
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.HTTPError as exc:
+        try:
+            detail = exc.response.json().get("detail", str(exc))
+        except (ValueError, AttributeError):
+            detail = str(exc)
+        return {"error": detail, "status_code": getattr(exc.response, "status_code", None)}
+    except requests.RequestException as exc:
+        return {"error": f"Erreur API : {exc}"}
